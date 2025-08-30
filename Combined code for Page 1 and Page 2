@@ -1,0 +1,165 @@
+1. Project Setup
+npx create-next-app school-management
+cd school-management
+npm install react-hook-form mysql2 multer
+
+Create a folder for backend API routes:
+/pages/api
+
+Create a folder for images:
+/public/schoolImages
+
+2. Database Setup (MySQL)
+CREATE DATABASE schooldb;
+USE schooldb;
+CREATE TABLE schools (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name TEXT NOT NULL,
+  address TEXT NOT NULL,
+  city TEXT NOT NULL,
+  state TEXT NOT NULL,
+  contact BIGINT NOT NULL,
+  image TEXT NOT NULL,
+  email_id TEXT NOT NULL
+);
+
+3. Database Connection Helper
+ /lib/db.js
+import mysql from "mysql2/promise";
+export async function connectDB() {
+  const connection = await mysql.createConnection({
+    host: "localhost",   // change if using hosted DB
+    user: "root",
+    password: "yourpassword",
+    database: "schooldb"
+  });
+  return connection;
+}
+
+4. API Route: Add School with Image Upload
+/pages/api/addSchool.js
+import { connectDB } from "@/lib/db";
+import multer from "multer";
+import path from "path";
+import fs from "fs";
+
+export const config = {
+  api: {
+    bodyParser: false, // we handle file upload manually
+  },
+};
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: "./public/schoolImages",
+    filename: (req, file, cb) => {
+      cb(null, Date.now() + path.extname(file.originalname));
+    },
+  }),
+});
+
+export default function handler(req, res) {
+  if (req.method === "POST") {
+    upload.single("image")(req, {}, async (err) => {
+      if (err) return res.status(500).json({ error: err.message });
+
+      const { name, address, city, state, contact, email_id } = req.body;
+      const image = req.file.filename;
+
+      const conn = await connectDB();
+      await conn.execute(
+        "INSERT INTO schools (name, address, city, state, contact, image, email_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [name, address, city, state, contact, image, email_id]
+      );
+
+      res.status(200).json({ message: "School added successfully" });
+    });
+  } else {
+    res.status(405).json({ message: "Method not allowed" });
+  }
+}
+
+5. API Route: Get Schools
+/pages/api/getSchools.js
+import { connectDB } from "@/lib/db";
+
+export default async function handler(req, res) {
+  const conn = await connectDB();
+  const [rows] = await conn.execute("SELECT * FROM schools ORDER BY id DESC");
+  res.status(200).json(rows);
+}
+
+6. Add School Form (Frontend)
+/pages/addSchool.jsx
+"use client";
+import { useForm } from "react-hook-form";
+import { useState } from "react";
+
+export default function AddSchool() {
+  const { register, handleSubmit, formState: { errors } } = useForm();
+  const [message, setMessage] = useState("");
+
+  const onSubmit = async (data) => {
+    const formData = new FormData();
+    Object.keys(data).forEach((key) => {
+      formData.append(key, data[key]);
+    });
+    const res = await fetch("/api/addSchool", {
+      method: "POST",
+      body: formData,
+    });
+    const result = await res.json();
+    setMessage(result.message);
+  };
+
+  return (
+    <div className="max-w-lg mx-auto p-6 shadow-lg rounded-xl">
+      <h2 className="text-2xl font-bold mb-4">Add School</h2>
+      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-3">
+        <input {...register("name", { required: true })} placeholder="School Name" className="border p-2 rounded"/>
+        {errors.name && <p className="text-red-500">Name required</p>}
+
+        <input {...register("address", { required: true })} placeholder="Address" className="border p-2 rounded"/>
+        <input {...register("city", { required: true })} placeholder="City" className="border p-2 rounded"/>
+        <input {...register("state", { required: true })} placeholder="State" className="border p-2 rounded"/>
+        <input type="number" {...register("contact", { required: true })} placeholder="Contact" className="border p-2 rounded"/>
+        <input type="email" {...register("email_id", { required: true })} placeholder="Email" className="border p-2 rounded"/>
+        
+        <input type="file" {...register("image", { required: true })} className="border p-2 rounded"/>
+        
+        <button className="bg-blue-600 text-white p-2 rounded">Submit</button>
+      </form>
+      {message && <p className="mt-3 text-green-600">{message}</p>}
+    </div>
+  );
+}
+
+7. Show Schools Page
+/pages/showSchools.jsx
+"use client";
+import { useEffect, useState } from "react";
+
+export default function ShowSchools() {
+  const [schools, setSchools] = useState([]);
+
+  useEffect(() => {
+    fetch("/api/getSchools")
+      .then((res) => res.json())
+      .then((data) => setSchools(data));
+  }, []);
+
+  return (
+    <div className="p-6">
+      <h2 className="text-2xl font-bold mb-6">Schools</h2>
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
+        {schools.map((school) => (
+          <div key={school.id} className="border rounded-xl shadow-lg p-4">
+            <img src={`/schoolImages/${school.image}`} alt={school.name} className="w-full h-40 object-cover rounded"/>
+            <h3 className="text-xl font-semibold mt-2">{school.name}</h3>
+            <p className="text-gray-600">{school.address}, {school.city}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
